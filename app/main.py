@@ -1,4 +1,5 @@
 from fastapi import FastAPI, HTTPException, Request
+from pydantic import BaseModel
 from google.cloud import firestore
 import os
 
@@ -15,6 +16,11 @@ db = firestore.Client(project=project_id, database=database_id)
 # Configuración de la app FastAPI
 app = FastAPI(title="Notas con Firestore real")
 
+# Modelo de datos para las notas
+class Note(BaseModel):
+    title: str
+    content: str
+
 # Endpoint: Listar todas las notas
 # Método: GET /notes
 @app.get("/notes")
@@ -27,24 +33,76 @@ async def list_notes():
 # Endpoint: Crear una nueva nota
 # Método: POST /notes
 @app.post("/notes")
-async def create_note(req: Request):
-    # 1. Leemos el JSON del cuerpo de la petición
-    data = await req.json()
-
-    # 2. Validamos que existan los campos obligatorios 'title' y 'content'
-    if not data.get("title") or not data.get("content"):
-        raise HTTPException(status_code=400, detail="Faltan 'title' o 'content'")
-
-    # 3. Creamos un nuevo documento con ID automático en la colección "notes"
+async def create_note(note: Note):
+    # 1. Validación automática por Pydantic (title y content son obligatorios)
+    
+    # 2. Creamos un nuevo documento con ID automático en la colección "notes"
     ref = db.collection("notes").document()
 
-    # 4. Guardamos los datos junto con la fecha de creación del servidor
+    # 3. Guardamos los datos junto con la fecha de creación del servidor
     ref.set({
-        "title": data["title"],
-        "content": data["content"],
+        "title": note.title,
+        "content": note.content,
         # SERVER_TIMESTAMP inserta la fecha/hora actual del servidor
         "created_at": firestore.SERVER_TIMESTAMP
     })
 
-    # 5. Devolvemos el ID del documento recién creado
-    return {"id": ref.id}
+    # 4. Devolvemos el ID del documento recién creado
+    return {"id": ref.id, "title": note.title, "content": note.content}
+
+# Endpoint: Actualizar una nota existente
+# Método: PUT /notes/{id}
+@app.put("/notes/{id}")
+async def update_note(id: str, note: Note):
+    # 1. Obtenemos la referencia al documento
+    ref = db.collection("notes").document(id)
+    
+    # 2. Verificamos si el documento existe
+    doc = ref.get()
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail=f"Nota con ID '{id}' no encontrada")
+    
+    # 3. Actualizamos los campos
+    ref.update({
+        "title": note.title,
+        "content": note.content,
+        "updated_at": firestore.SERVER_TIMESTAMP
+    })
+    
+    # 4. Devolvemos confirmación
+    return {"id": id, "title": note.title, "content": note.content, "message": "Nota actualizada exitosamente"}
+
+# Endpoint: Eliminar una nota
+# Método: DELETE /notes/{id}
+@app.delete("/notes/{id}")
+async def delete_note(id: str):
+    # 1. Obtenemos la referencia al documento
+    ref = db.collection("notes").document(id)
+    
+    # 2. Verificamos si el documento existe
+    doc = ref.get()
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail=f"Nota con ID '{id}' no encontrada")
+    
+    # 3. Eliminamos el documento
+    ref.delete()
+    
+    # 4. Devolvemos confirmación
+    return {"id": id, "message": "Nota eliminada exitosamente"}
+
+# Endpoint: Obtener una nota específica (opcional pero útil)
+# Método: GET /notes/{id}
+@app.get("/notes/{id}")
+async def get_note(id: str):
+    # 1. Obtenemos la referencia al documento
+    ref = db.collection("notes").document(id)
+    
+    # 2. Obtenemos el documento
+    doc = ref.get()
+    
+    # 3. Verificamos si existe
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail=f"Nota con ID '{id}' no encontrada")
+    
+    # 4. Devolvemos el documento
+    return {"id": doc.id, **doc.to_dict()}
